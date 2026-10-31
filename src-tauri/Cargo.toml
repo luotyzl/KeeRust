@@ -14,21 +14,21 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-global-shortcut = "2"
-enigo = "0.3"
+enigo = "0.6"
 arboard = "3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "system-proxy"] }
 keepass = { git = "https://github.com/sseemayer/keepass-rs", features = ["save_kdbx4", "_merge"] }
 uuid = "1"
 secrecy = "0.10"
 chrono = "0.4"
-base64 = "0.22"
+base64 = "0.23"
 tokio = { version = "1", features = ["full"] }
 image = { version = "0.25", default-features = false, features = ["png", "ico", "jpeg", "gif", "webp"] }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.58", features = [
+windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_UI_WindowsAndMessaging",
     "Win32_UI_Accessibility",

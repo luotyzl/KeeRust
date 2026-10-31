@@ -388,7 +388,7 @@ fn fixup_merged_entries(local: &mut keepass::Database, remote: &keepass::Databas
     struct Fix {
         id: keepass::db::EntryId,
         expires: Option<bool>,
-        expiry: Option<chrono::NaiveDateTime>,
+        expiry: chrono::NaiveDateTime,
         // `Some((names_to_remove, attachments_to_add))` only when the attachment
         // sets differ (avoid needless churn).
         attachments: Option<(Vec<String>, Vec<(String, keepass::db::Value<Vec<u8>>)>)>,
@@ -912,7 +912,11 @@ fn apply_fields(entry: &mut keepass::db::Entry, update: &EntryUpdate) {
     } else {
         Some(update.autotype_sequence.clone())
     };
-    at.data_transfer_obfuscation = Some(update.autotype_obfuscation);
+    at.data_transfer_obfuscation = if update.autotype_obfuscation {
+        keepass::db::DataTransferObfuscation::UseClipboard
+    } else {
+        keepass::db::DataTransferObfuscation::None
+    };
     entry.autotype = Some(at);
 
     // Tags (only when provided, so older payloads preserve existing tags).
@@ -928,7 +932,9 @@ fn apply_fields(entry: &mut keepass::db::Entry, update: &EntryUpdate) {
     if let Some(expires) = update.expires {
         entry.times.expires = Some(expires);
         if expires {
-            entry.times.expiry = update.expiry.as_ref().and_then(|d| parse_expiry(d));
+            if let Some(t) = update.expiry.as_ref().and_then(|d| parse_expiry(d)) {
+                entry.times.expiry = t;
+            }
         }
     }
 
@@ -958,9 +964,13 @@ fn utc_to_local(utc: chrono::NaiveDateTime) -> chrono::NaiveDateTime {
 }
 
 // Format a stored (UTC) expiry as a local "YYYY-MM-DDTHH:MM:SS" string for the UI.
-fn fmt_expiry(t: Option<chrono::NaiveDateTime>) -> String {
-    t.map(|t| utc_to_local(t).format("%Y-%m-%dT%H:%M:%S").to_string())
-        .unwrap_or_default()
+// keepass-rs uses the Unix epoch (its default) when no expiry time was ever set;
+// show that as "" (no expiry).
+fn fmt_expiry(t: chrono::NaiveDateTime) -> String {
+    if t == chrono::NaiveDateTime::default() {
+        return String::new();
+    }
+    utc_to_local(t).format("%Y-%m-%dT%H:%M:%S").to_string()
 }
 
 // Parse an expiry string from the frontend (local time) into the UTC value to
@@ -1014,7 +1024,7 @@ fn entry_to_data(
         Some(at) => (
             at.enabled,
             at.default_sequence.clone().unwrap_or_default(),
-            at.data_transfer_obfuscation.unwrap_or(false),
+            at.data_transfer_obfuscation == keepass::db::DataTransferObfuscation::UseClipboard,
         ),
         None => (true, String::new(), false),
     };
