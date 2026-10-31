@@ -77,6 +77,12 @@ pub fn run() {
     );
 
     tauri::Builder::default()
+        // Must be registered first: launching the exe (or a shortcut) again while
+        // KeeRust is already running exits the new process and brings the
+        // existing window to the front instead (even when it's hidden in the tray).
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main_window(app);
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
