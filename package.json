@@ -11,7 +11,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "tauri": "tauri",
-    "build-win": "tauri build --no-bundle"
+    "build-win": "tauri build --no-bundle && powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sign-win.ps1"
   },
   "dependencies": {
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
