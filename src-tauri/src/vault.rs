@@ -1429,6 +1429,9 @@ pub async fn delete_entry(
         let entry_id = parse_entry_id(&uuid)?;
         db.entry_mut(entry_id)
             .ok_or_else(|| "Entry not found".to_string())?
+            // track_changes() stamps location_changed; the sync merge uses it to
+            // decide which side's location wins, so without it a sync undoes the move.
+            .track_changes()
             .move_to(recycle_bin_id)
             .map_err(|_| "Failed to move entry to Recycle Bin".to_string())
     })
@@ -1464,15 +1467,19 @@ pub async fn delete_group(
         collect_all_entry_ids(db, gid, &mut entry_ids);
         for eid in entry_ids {
             if let Some(mut e) = db.entry_mut(eid) {
-                e.move_to(recycle_bin_id)
+                e.track_changes()
+                    .move_to(recycle_bin_id)
                     .map_err(|_| "Failed to move entry to Recycle Bin".to_string())?;
             }
         }
 
         db.group_mut(gid)
             .ok_or_else(|| "Group not found".to_string())?
-            .remove(); // consumes GroupMut — removes the group and any subgroups
-        Ok(())
+            .track_changes()
+            // Records a DeletedObject for the group and its subgroups, so a sync
+            // merge deletes them on the server instead of bringing them back.
+            .remove()
+            .map_err(|_| "Cannot delete the root group".to_string())
     })
     .await
 }
@@ -1489,6 +1496,7 @@ pub async fn restore_entry(
         let entry_id = parse_entry_id(&uuid)?;
         db.entry_mut(entry_id)
             .ok_or_else(|| "Entry not found".to_string())?
+            .track_changes()
             .move_to(root_id)
             .map_err(|_| "Failed to restore entry".to_string())
     })
@@ -1506,7 +1514,10 @@ pub async fn delete_entry_permanent(
         let entry_id = parse_entry_id(&uuid)?;
         db.entry_mut(entry_id)
             .ok_or_else(|| "Entry not found".to_string())?
-            .remove(); // consumes EntryMut — permanent removal
+            .track_changes()
+            // Records a DeletedObject (tombstone) so a sync merge deletes the entry
+            // on the server too, instead of the server copy bringing it back.
+            .remove();
         Ok(())
     })
     .await
@@ -2251,4 +2262,51 @@ pub async fn remove_key_file(
 
     save_keyfile_path(&app, None)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod sync_tests {
+    use super::get_or_create_recycle_bin;
+    use keepass::db::{EntryId, Times};
+
+    /// A database with one entry last changed an hour ago, so changes made "now"
+    /// in a test are clearly newer than the original.
+    fn db_with_entry() -> (keepass::Database, EntryId) {
+        let mut db = keepass::Database::new();
+        let hour_ago = Times::now() - chrono::Duration::hours(1);
+        let id = {
+            let mut root = db.root_mut();
+            let mut e = root.add_entry();
+            e.times.last_modification = Some(hour_ago);
+            e.times.location_changed = Some(hour_ago);
+            e.id()
+        };
+        (db, id)
+    }
+
+    #[test]
+    fn permanent_delete_survives_merge_with_stale_server_copy() {
+        let (mut local, id) = db_with_entry();
+        let rb = get_or_create_recycle_bin(&mut local);
+        local.entry_mut(id).unwrap().track_changes().move_to(rb).unwrap();
+        let server = local.clone(); // server still has the entry in the Recycle Bin
+
+        local.entry_mut(id).unwrap().track_changes().remove();
+        local.merge(&server).unwrap();
+
+        assert!(local.entry(id).is_none(), "deleted entry came back after merge");
+        assert!(local.deleted_objects.contains_key(&id.uuid()));
+    }
+
+    #[test]
+    fn move_to_recycle_bin_survives_merge_with_stale_server_copy() {
+        let (mut local, id) = db_with_entry();
+        let rb = get_or_create_recycle_bin(&mut local);
+        let server = local.clone(); // server still has the entry in the root group
+
+        local.entry_mut(id).unwrap().track_changes().move_to(rb).unwrap();
+        local.merge(&server).unwrap();
+
+        assert_eq!(local.entry(id).unwrap().parent().id(), rb, "move was undone by merge");
+    }
 }
