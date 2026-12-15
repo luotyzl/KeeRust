@@ -4,6 +4,25 @@ use std::io::Cursor;
 use std::time::Duration;
 use tauri_plugin_dialog::DialogExt;
 
+/// Largest response we'll download (homepage HTML or icon), so a hostile or
+/// broken site can't make us buffer an unbounded body.
+const MAX_DOWNLOAD: usize = 1024 * 1024; // 1 MiB
+
+/// Read a response body, giving up (None) once it passes `MAX_DOWNLOAD`.
+async fn read_limited(mut resp: reqwest::Response) -> Option<Vec<u8>> {
+    if resp.content_length().is_some_and(|n| n > MAX_DOWNLOAD as u64) {
+        return None;
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = resp.chunk().await.ok()? {
+        if body.len() + chunk.len() > MAX_DOWNLOAD {
+            return None;
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Some(body)
+}
+
 /// Fetch the favicon for the website at `url`, normalise it to a 32×32 PNG, and
 /// return it base64-encoded. Mirrors KeeWeb's "download favicon" feature.
 #[tauri::command]
@@ -83,7 +102,8 @@ async fn download_favicon_bytes(url: &str) -> Result<Vec<u8>, String> {
     // 1. Parse the homepage for a <link rel="icon"> declaration
     if let Ok(resp) = client.get(&base).send().await {
         if resp.status().is_success() {
-            if let Ok(html) = resp.text().await {
+            if let Some(body) = read_limited(resp).await {
+                let html = String::from_utf8_lossy(&body);
                 if let Some(icon_url) = find_icon_link(&html, &base) {
                     if let Some(bytes) = try_fetch_image(&client, &icon_url).await {
                         return Ok(bytes);
@@ -107,11 +127,11 @@ async fn try_fetch_image(client: &reqwest::Client, url: &str) -> Option<Vec<u8>>
     if !resp.status().is_success() {
         return None;
     }
-    let bytes = resp.bytes().await.ok()?;
+    let bytes = read_limited(resp).await?;
     if bytes.is_empty() {
         return None;
     }
-    Some(bytes.to_vec())
+    Some(bytes)
 }
 
 /// Scan HTML for the first `<link rel="...icon...">` and return its resolved href.

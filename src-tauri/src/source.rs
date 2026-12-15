@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 
+use crate::secret;
 use crate::webdav::{fetch_db_bytes, put_db_bytes, WebDavConfig};
 
 /// Where the active database lives. Persisted to `vault_source.json`.
@@ -65,15 +66,29 @@ fn legacy_webdav_path(app: &tauri::AppHandle) -> PathBuf {
 }
 
 /// Load the configured source, migrating a legacy `webdav_config.json` if present.
+/// The WebDAV password is stored encrypted and returned decrypted.
 pub fn load_source(app: &tauri::AppHandle) -> Result<VaultSource, String> {
     if let Ok(data) = std::fs::read_to_string(source_path(app)) {
-        return serde_json::from_str(&data).map_err(|e| e.to_string());
+        let mut source: VaultSource = serde_json::from_str(&data).map_err(|e| e.to_string())?;
+        if let VaultSource::WebDav(cfg) = &mut source {
+            let was_plain = !secret::is_encrypted(&cfg.password);
+            cfg.password = secret::decrypt(&cfg.password)?;
+            // Re-save configs from older versions so the password gets encrypted.
+            if was_plain && !cfg.password.is_empty() {
+                let _ = save_source(app, &source);
+            }
+        }
+        return Ok(source);
     }
     // Migrate older installs that only stored WebDAV credentials.
-    if let Ok(data) = std::fs::read_to_string(legacy_webdav_path(app)) {
+    let legacy = legacy_webdav_path(app);
+    if let Ok(data) = std::fs::read_to_string(&legacy) {
         if let Ok(cfg) = serde_json::from_str::<WebDavConfig>(&data) {
             let source = VaultSource::WebDav(cfg);
-            let _ = save_source(app, &source);
+            // Drop the old file only once its contents are saved (encrypted).
+            if save_source(app, &source).is_ok() {
+                let _ = std::fs::remove_file(&legacy);
+            }
             return Ok(source);
         }
     }
@@ -83,7 +98,11 @@ pub fn load_source(app: &tauri::AppHandle) -> Result<VaultSource, String> {
 pub fn save_source(app: &tauri::AppHandle, source: &VaultSource) -> Result<(), String> {
     let path = source_path(app);
     std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
-    let data = serde_json::to_string_pretty(source).map_err(|e| e.to_string())?;
+    let mut on_disk = source.clone();
+    if let VaultSource::WebDav(cfg) = &mut on_disk {
+        cfg.password = secret::encrypt(&cfg.password)?;
+    }
+    let data = serde_json::to_string_pretty(&on_disk).map_err(|e| e.to_string())?;
     std::fs::write(path, data).map_err(|e| e.to_string())
 }
 

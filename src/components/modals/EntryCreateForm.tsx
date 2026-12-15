@@ -64,7 +64,10 @@ function GroupOptionIcon({ g }: { g: GroupData }) {
 }
 
 export default function EntryCreateForm({ entry }: { entry?: EntryData | null }) {
-  const isEdit = !!entry;
+  // UUID of the entry being edited. Empty for a new entry until its first
+  // save, so later saves (dialog kept open) update it instead of adding another.
+  const [savedUuid, setSavedUuid] = useState<string | null>(entry?.uuid ?? null);
+  const isEdit = !!savedUuid;
   const vaultData = useApp((s) => s.vaultData);
   const customIcons = useApp((s) => s.vaultData?.custom_icons ?? []);
 
@@ -76,8 +79,9 @@ export default function EntryCreateForm({ entry }: { entry?: EntryData | null })
   // Live copy of the entry from the store, so the attachments table reflects
   // uploads/deletes (the `entry` prop is captured when the modal opens).
   const liveEntry = useMemo(
-    () => (entry ? vaultData?.entries.find((e) => e.uuid === entry.uuid) ?? entry : null),
-    [vaultData, entry]
+    () =>
+      savedUuid ? vaultData?.entries.find((e) => e.uuid === savedUuid) ?? entry ?? null : null,
+    [vaultData, entry, savedUuid]
   );
 
   // "Email" is shown in its own row and "Favorite" as the star — pull them out
@@ -214,7 +218,7 @@ export default function EntryCreateForm({ entry }: { entry?: EntryData | null })
     });
   }
 
-  async function save() {
+  async function save(close: boolean) {
     const t = title.trim();
     if (!t) {
       showToast("Title is required");
@@ -235,7 +239,7 @@ export default function EntryCreateForm({ entry }: { entry?: EntryData | null })
     if (favorite && !tagList.includes("Favorite")) tagList.push("Favorite");
 
     const payload: EntryUpdate = {
-      uuid: entry?.uuid ?? "",
+      uuid: savedUuid ?? "",
       group_uuid: groupUuid,
       title: t,
       username,
@@ -271,7 +275,19 @@ export default function EntryCreateForm({ entry }: { entry?: EntryData | null })
       setApp({ selectedEntryUuid: result.saved_uuid });
       markSyncPending();
       showToast(isEdit ? "Entry saved" : "Entry added");
-      closeCreateModal();
+      if (close) {
+        closeCreateModal();
+        return;
+      }
+      setSavedUuid(result.saved_uuid);
+      // A fetched favicon is stored as a custom icon on save; point at it so
+      // the next save doesn't upload it again.
+      if (pendingCustomIcon) {
+        const saved = result.vault.entries.find((e) => e.uuid === result.saved_uuid);
+        setSelectedCustomUuid(saved?.custom_icon_uuid ?? null);
+        setPendingCustomIcon(null);
+      }
+      setSaving(false);
     } catch (err) {
       showToast("Save failed: " + String(err));
       setSaving(false);
@@ -632,7 +648,10 @@ export default function EntryCreateForm({ entry }: { entry?: EntryData | null })
         <Button variant="outline" disabled={saving} onClick={closeCreateModal}>
           Cancel
         </Button>
-        <Button disabled={saving} onClick={save}>
+        <Button variant="outline" disabled={saving} onClick={() => save(true)}>
+          Save &amp; Close
+        </Button>
+        <Button disabled={saving} onClick={() => save(false)}>
           {saving ? "Saving…" : "Save"}
         </Button>
       </DialogFooter>

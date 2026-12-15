@@ -2,6 +2,7 @@ mod attachments;
 mod autotype;
 mod clipboard;
 mod favicon;
+mod secret;
 mod shell;
 mod source;
 #[cfg(windows)]

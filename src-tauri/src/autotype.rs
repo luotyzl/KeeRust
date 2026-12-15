@@ -166,7 +166,7 @@ mod win {
                 element.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
             {
                 if let Ok(bstr) = vp.CurrentValue() {
-                    let s = bstr.to_string();
+                    let s = bstr.display().to_string();
                     if looks_like_url(&s) {
                         return Some(s.trim().to_string());
                     }
