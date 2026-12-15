@@ -31,5 +31,19 @@ export default defineConfig({
       process.env.TAURI_ENV_PLATFORM === "windows" ? "chrome105" : "safari13",
     minify: !process.env.TAURI_ENV_DEBUG,
     sourcemap: !!process.env.TAURI_ENV_DEBUG,
+    // Split third-party code into a few vendor chunks so no single file
+    // passes Vite's 500 kB warning. Libraries change less often than app code.
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: "react", test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/, priority: 30 },
+            { name: "icons", test: /node_modules[\\/](lucide-react|@tabler)[\\/]/, priority: 20 },
+            { name: "ui", test: /node_modules[\\/](radix-ui|@radix-ui|@floating-ui|react-day-picker|date-fns|sonner)[\\/]/, priority: 10 },
+            { name: "vendor", test: /node_modules[\\/]/, priority: 0 },
+          ],
+        },
+      },
+    },
   },
 });

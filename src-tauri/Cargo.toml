@@ -27,9 +27,12 @@ chrono = "0.4"
 base64 = "0.23"
 tokio = { version = "1", features = ["full"] }
 image = { version = "0.25", default-features = false, features = ["png", "ico", "jpeg", "gif", "webp"] }
+chacha20poly1305 = "0.11.0"
+sha2 = "0.11.3"
+getrandom = "0.4.4"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_UI_WindowsAndMessaging",
     "Win32_UI_Accessibility",

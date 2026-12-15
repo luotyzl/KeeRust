@@ -1199,7 +1199,7 @@ fn read_kdf_settings(cfg: &keepass::config::KdfConfig) -> KdfSettings {
         } => KdfSettings {
             kind: "argon2d".to_string(),
             iterations: *iterations,
-            memory: *memory,
+            memory: *memory / 1024, // crate stores bytes; UI shows KiB
             parallelism: *parallelism,
         },
         KdfConfig::Argon2id {
@@ -1210,7 +1210,7 @@ fn read_kdf_settings(cfg: &keepass::config::KdfConfig) -> KdfSettings {
         } => KdfSettings {
             kind: "argon2id".to_string(),
             iterations: *iterations,
-            memory: *memory,
+            memory: *memory / 1024, // crate stores bytes; UI shows KiB
             parallelism: *parallelism,
         },
         // `KdfConfig` is #[non_exhaustive]; report unknown variants as argon2d.
@@ -2033,7 +2033,7 @@ pub async fn create_database(
     } = &mut db.config.kdf_config
     {
         *iterations = 2;
-        *memory = 65536;
+        *memory = 64 * 1024 * 1024; // bytes (64 MiB)
         *parallelism = 2;
     }
     {
@@ -2146,6 +2146,10 @@ pub async fn set_kdf_settings(
         }
         _ => return Err("Unknown key derivation function.".to_string()),
     }
+    // The UI enters Argon2 memory in KiB; the keepass crate expects bytes.
+    let memory = memory
+        .checked_mul(1024)
+        .ok_or_else(|| "Memory value is too large.".to_string())?;
 
     mutate_and_persist(app, password, move |db| {
         let new_cfg = if kind == "aes" {
